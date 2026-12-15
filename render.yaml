@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: deriv-bot-dashboard
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOW_REAL_TRADING
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DERIV_CLIENT_ID
+        sync: false
+      - key: DERIV_REDIRECT_URI
+        value: https://deriv-bot-dashboard-rwym.onrender.com/oauth/callback
