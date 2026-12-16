@@ -18,10 +18,11 @@
     if ($("dockBotStatus")) $("dockBotStatus").textContent = message;
   };
   const money = n => Number(n || 0).toFixed(2);
-  const digitOf = quote => {
-    const s = String(quote);
-    const decimals = (s.split(".")[1] || "");
-    return Number(decimals.slice(-1) || s.slice(-1));
+  const digitOf = (quote,pipSize) => {
+    const places=Number.isInteger(Number(pipSize))?Math.max(0,Math.min(10,Number(pipSize))):null;
+    const s=places===null?String(quote):Number(quote).toFixed(places);
+    const decimals=(s.split(".")[1]||"");
+    return Number(decimals.slice(-1)||s.slice(-1));
   };
   const nextReq = () => ++state.req;
   function render() {
@@ -46,7 +47,7 @@
   function addTick(t) {
     const epoch = Number(t.epoch);
     if (state.ticks.length && state.ticks[state.ticks.length-1].epoch === epoch) return;
-    state.ticks.push({quote:t.quote,digit:digitOf(t.quote),epoch:epoch});
+    state.ticks.push({quote:t.quote,digit:digitOf(t.quote,t.pip_size),epoch:epoch});
     const max = Number($("windowSize")?.value || 50);
     if (state.ticks.length > max) state.ticks = state.ticks.slice(-max);
     render();
@@ -214,7 +215,7 @@
         buyContract("DIGITOVER",5,stake,"RECOVERY OVER 5",batch),
         buyContract("DIGITUNDER",5,stake,"RECOVERY UNDER 5",batch)
       ]);
-      state.recoveryBatch.items=results.map(x=>x.id);
+      
       status("Recovery pair opened · Over 5 + Under 5");
     } catch(e) { stopWithError("Recovery pair failed: "+e.message+" · bot stopped to prevent uncontrolled staking."); }
     finally { state.pendingOrder=false; }
@@ -308,7 +309,7 @@
   $("loginBtn2")?.addEventListener("click",()=>location.href="/oauth/login");
   $("selectAccountBtn")?.addEventListener("click",chooseAccount);
   $("refreshBtn")?.addEventListener("click",()=>{hideNotice();connectFeed();});
-  $("marketSelect")?.addEventListener("change",()=>{connectFeed();if(state.socketReady)send({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()});});
+  $("marketSelect")?.addEventListener("change",()=>{state.ticks=[];render();connectFeed();if(state.socketReady)send({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()});});
   $("windowSize")?.addEventListener("change",()=>{state.ticks=state.ticks.slice(-Number($("windowSize").value));render();});
   $("logoutBtn")?.addEventListener("click",async()=>{await fetch("/oauth/logout",{method:"POST"});location.reload();});
   $("startBot")?.addEventListener("click",startBot);
