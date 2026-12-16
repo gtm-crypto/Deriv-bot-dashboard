@@ -3,6 +3,7 @@
   const state = {
     ticks: [], publicWs: null, tradeWs: null, account: null, accounts: [],
     running: false, paused: false, stopped: true, recoveryPending: false,
+    publicPingTimer: null, tradePingTimer: null,
     recoveryStake: 0, baseStake: 0.35, currentStake: 0.35, wins: 0,
     active: new Map(), requestMap: new Map(), req: 100, lastEntryEpoch: null,
     recoveryBatch: null, history: [], currency: "USD", socketReady: false, pendingOrder: false
@@ -54,7 +55,8 @@
     onMarketTick(state.ticks[state.ticks.length-1]);
   }
   function connectFeed() {
-    if (state.publicWs) state.publicWs.close();
+    if (state.publicPingTimer) clearInterval(state.publicPingTimer);
+    if (state.publicWs) { state.publicWs.onclose = null; state.publicWs.close(); }
     const symbol = $("marketSelect")?.value || "1HZ100V";
     const ws = new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
     state.publicWs = ws;
@@ -62,6 +64,8 @@
       ws.send(JSON.stringify({ticks:symbol,subscribe:1}));
       if ($("feedStatus")) $("feedStatus").textContent = "CONNECTED";
       $("connectionPill")?.classList.add("ok");
+      if (state.publicPingTimer) clearInterval(state.publicPingTimer);
+      state.publicPingTimer=setInterval(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({ping:1}));},30000);
     };
     ws.onmessage = ev => {
       let m; try { m=JSON.parse(ev.data); } catch { return; }
@@ -69,7 +73,11 @@
       if (m.msg_type === "tick" && m.tick) addTick(m.tick);
     };
     ws.onerror = () => { if ($("feedStatus")) $("feedStatus").textContent="FEED ERROR"; };
-    ws.onclose = () => { if ($("feedStatus")) $("feedStatus").textContent="DISCONNECTED"; };
+    ws.onclose = ev => {
+      if (state.publicPingTimer) clearInterval(state.publicPingTimer);
+      if ($("feedStatus")) $("feedStatus").textContent="DISCONNECTED · "+ev.code;
+      show("Market feed disconnected · code "+ev.code+" · "+(ev.reason||"no reason supplied"),true);
+    };
   }
   async function loadSession() {
     try {
@@ -136,7 +144,8 @@
     const type=String(account?.account_type||account?.type||"").toLowerCase();
     if(!(type.includes("demo")||type.includes("virtual")||account?.is_virtual===true||String(id).toUpperCase().startsWith("VRTC"))) return show("REAL ACCOUNT BLOCKED. Select a demo account.",true);
     try {
-      if(state.tradeWs) state.tradeWs.close();
+      if(state.tradePingTimer) { clearInterval(state.tradePingTimer); state.tradePingTimer=null; }
+      if(state.tradeWs) { state.tradeWs.onclose=null; state.tradeWs.close(); }
       setControls(false); status("Connecting to Deriv demo account…");
       const r=await fetch("/api/account/otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:id})});
       const data=await r.json(); if(!r.ok) throw new Error(data.error||"Account connection failed");
@@ -147,6 +156,8 @@
       ws.onopen=()=>{
         state.socketReady=true;
         ws.send(JSON.stringify({balance:1,subscribe:1,req_id:nextReq()}));
+        if(state.tradePingTimer) clearInterval(state.tradePingTimer);
+        state.tradePingTimer=setInterval(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({ping:1,req_id:nextReq()}));},30000);
         $("accountLabel").textContent=id+" · DEMO";
         $("balanceLabel").textContent="Demo account connected · "+state.currency;
         $("tradeModeTag").textContent="DEMO CONNECTED";
@@ -155,8 +166,13 @@
         show("Demo account connected. Bot is ready; no trade is placed until you press Start.");
       };
       ws.onmessage=onTradeMessage;
-      ws.onerror=()=>{state.socketReady=false;setControls(false);status("Demo connection error · trading locked");show("Demo WebSocket connection failed.",true);};
-      ws.onclose=()=>{state.socketReady=false;state.running=false;setControls(false);status("Demo disconnected · trading stopped");};
+      ws.onerror=()=>{state.socketReady=false;setControls(false);status("Demo connection error · trading locked");show("Demo WebSocket error. Reconnect the demo account.",true);};
+      ws.onclose=(ev)=>{
+        if(state.tradePingTimer) { clearInterval(state.tradePingTimer); state.tradePingTimer=null; }
+        state.socketReady=false;state.running=false;setControls(false);
+        status("Demo disconnected · code "+ev.code);
+        show("Deriv demo socket closed · code "+ev.code+" · "+(ev.reason||"no reason supplied")+" · clean: "+ev.wasClean+". Reconnect the demo account.",true);
+      };
     } catch(e) { state.socketReady=false; setControls(false); status("Account connection failed"); show(e.message,true); }
   }
   function send(obj) {
