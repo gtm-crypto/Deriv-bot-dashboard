@@ -4,6 +4,7 @@
     ticks: [], publicWs: null, tradeWs: null, account: null, accounts: [],
     running: false, paused: false, stopped: true, recoveryPending: false,
     publicPingTimer: null, tradePingTimer: null,
+    publicReconnectTimer: null, tradeReconnectTimer: null, publicReconnectAttempt: 0, tradeReconnectAttempt: 0, manualAccountClose: false,
     recoveryStake: 0, baseStake: 0.35, currentStake: 0.35, wins: 0,
     active: new Map(), requestMap: new Map(), req: 100, lastEntryEpoch: null,
     recoveryBatch: null, history: [], currency: "USD", socketReady: false, pendingOrder: false
@@ -54,7 +55,13 @@
     render();
     onMarketTick(state.ticks[state.ticks.length-1]);
   }
+  function scheduleFeedReconnect() {
+    if (state.publicReconnectTimer) return;
+    const delay=Math.min(30000,1000*Math.pow(2,state.publicReconnectAttempt++));
+    state.publicReconnectTimer=setTimeout(()=>{state.publicReconnectTimer=null;connectFeed();},delay);
+  }
   function connectFeed() {
+    if (state.publicReconnectTimer) { clearTimeout(state.publicReconnectTimer); state.publicReconnectTimer=null; }
     if (state.publicPingTimer) clearInterval(state.publicPingTimer);
     if (state.publicWs) { state.publicWs.onclose = null; state.publicWs.close(); }
     const symbol = $("marketSelect")?.value || "1HZ100V";
@@ -62,6 +69,7 @@
     state.publicWs = ws;
     ws.onopen = () => {
       ws.send(JSON.stringify({ticks:symbol,subscribe:1}));
+      state.publicReconnectAttempt=0;
       if ($("feedStatus")) $("feedStatus").textContent = "CONNECTED";
       $("connectionPill")?.classList.add("ok");
       if (state.publicPingTimer) clearInterval(state.publicPingTimer);
@@ -76,7 +84,8 @@
     ws.onclose = ev => {
       if (state.publicPingTimer) clearInterval(state.publicPingTimer);
       if ($("feedStatus")) $("feedStatus").textContent="DISCONNECTED · "+ev.code;
-      show("Market feed disconnected · code "+ev.code+" · "+(ev.reason||"no reason supplied"),true);
+      show("Market feed disconnected · reconnecting automatically…",true);
+      scheduleFeedReconnect();
     };
   }
   async function loadSession() {
@@ -137,6 +146,62 @@
     $("startBot").disabled=!ready; $("pauseBot").disabled=true; $("stopBot").disabled=true;
     $("dockStart").disabled=!ready; $("dockPause").disabled=true; $("dockStop").disabled=true;
   }
+  function scheduleTradeReconnect() {
+    if(state.manualAccountClose || !state.account || state.tradeReconnectTimer) return;
+    const delay=Math.min(30000,1000*Math.pow(2,state.tradeReconnectAttempt++));
+    status("Demo disconnected · reconnecting in "+Math.ceil(delay/1000)+"s");
+    state.tradeReconnectTimer=setTimeout(()=>{state.tradeReconnectTimer=null;connectTradeSocket(true);},delay);
+  }
+  async function connectTradeSocket(isReconnect=false) {
+    if(!state.account || state.manualAccountClose) return;
+    try {
+      const r=await fetch("/api/account/otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:state.account.id})});
+      const data=await r.json();
+      if(!r.ok) throw new Error(data.error||"Could not refresh Deriv connection");
+      const url=data?.data?.url||data?.url;
+      if(!url || !String(url).includes("/ws/demo")) throw new Error("Deriv did not return a demo-only WebSocket URL.");
+      state.account.url=url;
+      const ws=new WebSocket(url); state.tradeWs=ws;
+      ws.onopen=()=>{
+        if(ws!==state.tradeWs) return;
+        state.tradeReconnectAttempt=0; state.socketReady=true;
+        ws.send(JSON.stringify({balance:1,subscribe:1,req_id:nextReq()}));
+        if(state.tradePingTimer) clearInterval(state.tradePingTimer);
+        state.tradePingTimer=setInterval(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({ping:1,req_id:nextReq()}));},30000);
+        $("accountLabel").textContent=state.account.id+" · DEMO";
+        $("balanceLabel").textContent="Demo account connected · "+state.currency;
+        $("tradeModeTag").textContent="DEMO CONNECTED";
+        $("accountNote").textContent="Demo account authenticated. Real trading is blocked.";
+        setControls(true);
+        status(state.running?(state.paused?"PAUSED · demo connection restored":"BOT RUNNING · connection restored"): "Demo connected · ready to start");
+        show(isReconnect?"Deriv demo connection restored automatically.":"Demo account connected. Bot is ready; no trade is placed until you press Start.");
+        for(const item of state.active.values()) {
+          if(!item.settled) ws.send(JSON.stringify({proposal_open_contract:1,contract_id:Number(item.id),subscribe:1,req_id:nextReq()}));
+        }
+      };
+      ws.onmessage=onTradeMessage;
+      ws.onerror=()=>{if(ws!==state.tradeWs)return;state.socketReady=false;setControls(false);status("Demo connection interrupted · reconnecting");};
+      ws.onclose=(ev)=>{
+        if(ws!==state.tradeWs) return;
+        if(state.tradePingTimer){clearInterval(state.tradePingTimer);state.tradePingTimer=null;}
+        state.socketReady=false;setControls(false);
+        for(const [id,p] of state.requestMap){clearTimeout(p.timer);p.reject(new Error("Deriv connection dropped; request outcome may need checking."));state.requestMap.delete(id);}
+        status("Demo disconnected · reconnecting automatically");
+        show("Deriv demo connection dropped · reconnecting automatically…",true);
+        scheduleTradeReconnect();
+      };
+    } catch(e) {
+      state.socketReady=false;setControls(false);
+      if(String(e.message).includes("expired") || String(e.message).includes("Connect again") || String(e.message).includes("401")) {
+        state.running=false;state.paused=false;state.stopped=true;
+        status("Deriv login expired · reconnect your account");
+        show("Deriv authorisation expired. Please connect Deriv again.",true);
+        return;
+      }
+      show("Demo reconnect attempt failed · will retry automatically: "+e.message,true);
+      scheduleTradeReconnect();
+    }
+  }
   async function chooseAccount() {
     const id=$("accountSelect")?.value;
     if(!id) return show("Select a DEMO account. Real accounts cannot be used.",true);
@@ -144,36 +209,15 @@
     const type=String(account?.account_type||account?.type||"").toLowerCase();
     if(!(type.includes("demo")||type.includes("virtual")||account?.is_virtual===true||String(id).toUpperCase().startsWith("VRTC"))) return show("REAL ACCOUNT BLOCKED. Select a demo account.",true);
     try {
-      if(state.tradePingTimer) { clearInterval(state.tradePingTimer); state.tradePingTimer=null; }
-      if(state.tradeWs) { state.tradeWs.onclose=null; state.tradeWs.close(); }
-      setControls(false); status("Connecting to Deriv demo account…");
-      const r=await fetch("/api/account/otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:id})});
-      const data=await r.json(); if(!r.ok) throw new Error(data.error||"Account connection failed");
-      const url=data?.data?.url||data?.url;
-      if(!url || !String(url).includes("/ws/demo")) throw new Error("Deriv did not return a demo-only WebSocket URL. Trading remains locked.");
-      state.account={id:id,url:url}; state.currency=account.currency||"USD";
-      const ws=new WebSocket(url); state.tradeWs=ws;
-      ws.onopen=()=>{
-        state.socketReady=true;
-        ws.send(JSON.stringify({balance:1,subscribe:1,req_id:nextReq()}));
-        if(state.tradePingTimer) clearInterval(state.tradePingTimer);
-        state.tradePingTimer=setInterval(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({ping:1,req_id:nextReq()}));},30000);
-        $("accountLabel").textContent=id+" · DEMO";
-        $("balanceLabel").textContent="Demo account connected · "+state.currency;
-        $("tradeModeTag").textContent="DEMO CONNECTED";
-        $("accountNote").textContent="Demo account authenticated. Real trading is blocked.";
-        setControls(true); status("Demo connected · ready to start");
-        show("Demo account connected. Bot is ready; no trade is placed until you press Start.");
-      };
-      ws.onmessage=onTradeMessage;
-      ws.onerror=()=>{state.socketReady=false;setControls(false);status("Demo connection error · trading locked");show("Demo WebSocket error. Reconnect the demo account.",true);};
-      ws.onclose=(ev)=>{
-        if(state.tradePingTimer) { clearInterval(state.tradePingTimer); state.tradePingTimer=null; }
-        state.socketReady=false;state.running=false;setControls(false);
-        status("Demo disconnected · code "+ev.code);
-        show("Deriv demo socket closed · code "+ev.code+" · "+(ev.reason||"no reason supplied")+" · clean: "+ev.wasClean+". Reconnect the demo account.",true);
-      };
-    } catch(e) { state.socketReady=false; setControls(false); status("Account connection failed"); show(e.message,true); }
+      state.manualAccountClose=false;
+      if(state.tradeReconnectTimer){clearTimeout(state.tradeReconnectTimer);state.tradeReconnectTimer=null;}
+      if(state.tradePingTimer){clearInterval(state.tradePingTimer);state.tradePingTimer=null;}
+      if(state.tradeWs){state.tradeWs.onclose=null;state.tradeWs.close();}
+      setControls(false);status("Connecting to Deriv demo account…");
+      state.account={id:id,url:""};
+      state.currency=account.currency||"USD";
+      await connectTradeSocket(false);
+    } catch(e) {state.socketReady=false;setControls(false);status("Account connection failed");show(e.message,true);}
   }
   function send(obj) {
     if(!state.tradeWs || state.tradeWs.readyState!==WebSocket.OPEN) throw new Error("Demo trading connection is not open");
@@ -342,7 +386,7 @@
   $("refreshBtn")?.addEventListener("click",()=>{hideNotice();connectFeed();});
   $("marketSelect")?.addEventListener("change",()=>{state.ticks=[];render();connectFeed();});
   $("windowSize")?.addEventListener("change",()=>{state.ticks=state.ticks.slice(-Number($("windowSize").value));render();});
-  $("logoutBtn")?.addEventListener("click",async()=>{await fetch("/oauth/logout",{method:"POST"});location.reload();});
+  $("logoutBtn")?.addEventListener("click",async()=>{state.manualAccountClose=true;state.running=false;if(state.tradeReconnectTimer)clearTimeout(state.tradeReconnectTimer);await fetch("/oauth/logout",{method:"POST"});location.reload();});
   $("startBot")?.addEventListener("click",startBot);
   $("dockStart")?.addEventListener("click",()=>$("startBot")?.click());
   $("dockOpen")?.addEventListener("click",()=>$("botBody")?.scrollIntoView({behavior:"smooth"}));
