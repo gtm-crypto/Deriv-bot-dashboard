@@ -5,7 +5,7 @@
     running: false, paused: false, stopped: true, recoveryPending: false,
     recoveryStake: 0, baseStake: 0.35, currentStake: 0.35, wins: 0,
     active: new Map(), requestMap: new Map(), req: 100, lastEntryEpoch: null,
-    recoveryBatch: null, history: [], currency: "USD", socketReady: false
+    recoveryBatch: null, history: [], currency: "USD", socketReady: false, pendingOrder: false
   };
   const show = (message, bad) => {
     const n = $("notice"); if (!n) return;
@@ -191,15 +191,18 @@
     return item;
   }
   async function enterNormal() {
+    if(state.pendingOrder) return;
+    state.pendingOrder=true;
     const base=Number($("stake").value), cap=Number($("maxStake").value);
-    if(!(base>0) || base>cap) return stopWithError("Stake must be above zero and within the maximum stake cap.");
+    if(!(base>0) || base>cap) { state.pendingOrder=false; return stopWithError("Stake must be above zero and within the maximum stake cap."); }
     state.currentStake=Math.min(state.currentStake||base,cap);
     try { await buyContract("DIGITOVER",2,state.currentStake,"OVER 2",null); }
     catch(e){ stopWithError("Could not open Over 2: "+e.message); }
+    finally { state.pendingOrder=false; }
   }
   async function enterRecovery() {
-    if(!state.recoveryPending || !state.running || state.paused) return;
-    state.recoveryPending=false;
+    if(!state.recoveryPending || !state.running || state.paused || state.pendingOrder) return;
+    state.pendingOrder=true; state.recoveryPending=false;
     const base=Number($("stake").value), mult=Number($("multiplier").value), cap=Number($("maxStake").value);
     const stake=Math.min(state.recoveryStake || base*mult,cap);
     if(!(stake>0) || !(mult>=1)) return stopWithError("Invalid recovery stake or multiplier.");
@@ -214,11 +217,12 @@
       state.recoveryBatch.items=results.map(x=>x.id);
       status("Recovery pair opened · Over 5 + Under 5");
     } catch(e) { stopWithError("Recovery pair failed: "+e.message+" · bot stopped to prevent uncontrolled staking."); }
+    finally { state.pendingOrder=false; }
   }
   function onMarketTick(tick) {
     if(!state.running || state.paused || !state.socketReady) return;
-    if(state.recoveryPending) { enterRecovery(); return; }
-    if(state.recoveryBatch || state.active.size) return;
+    if(state.recoveryPending) { if(!state.pendingOrder) enterRecovery(); return; }
+    if(state.recoveryBatch || state.active.size || state.pendingOrder) return;
     const n=state.ticks.length;
     if(n<2 || state.lastEntryEpoch===tick.epoch) return;
     const last=state.ticks[n-1], prev=state.ticks[n-2];
@@ -268,8 +272,8 @@
     if($("tradeHistory")) $("tradeHistory").innerHTML=state.history.map(h=>'<div class="trade-row"><b>'+h.result+'</b><span>'+h.kind+' · '+money(h.stake)+' '+state.currency+'</span><small>'+h.detail+' · '+h.time+'</small></div>').join("");
   }
   function updateTradeButtons() {
-    $("pauseBot").disabled=!state.running; $("stopBot").disabled=!state.stopped;
-    $("dockPause").disabled=!state.running; $("dockStop").disabled=!state.stopped;
+    $("pauseBot").disabled=!state.running || state.paused; $("stopBot").disabled=state.stopped;
+    $("dockPause").disabled=!state.running || state.paused; $("dockStop").disabled=state.stopped;
   }
   function finishBot(message) {
     state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
