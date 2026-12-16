@@ -1,106 +1,325 @@
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { ticks:[], ws:null, account:null, accounts:[] };
-  const show = (message, bad=false) => { const n=$("notice"); if(!n)return; n.textContent=message; n.classList.remove("hidden"); n.style.borderColor=bad?"#a64b58":""; };
-  const hideNotice = () => $("notice")?.classList.add("hidden");
-  const digitOf = quote => {
-    const s=String(quote);
-    const decimals=(s.split(".")[1]||"");
-    return Number((decimals.slice(-1) || s.slice(-1)));
+  const state = {
+    ticks: [], publicWs: null, tradeWs: null, account: null, accounts: [],
+    running: false, paused: false, stopped: true, recoveryPending: false,
+    recoveryStake: 0, baseStake: 0.35, currentStake: 0.35, wins: 0,
+    active: new Map(), requestMap: new Map(), req: 100, lastEntryEpoch: null,
+    recoveryBatch: null, history: [], currency: "USD", socketReady: false
   };
+  const show = (message, bad) => {
+    const n = $("notice"); if (!n) return;
+    n.textContent = message; n.classList.remove("hidden");
+    n.style.borderColor = bad ? "#a64b58" : "";
+  };
+  const hideNotice = () => $("notice")?.classList.add("hidden");
+  const status = message => {
+    if ($("botStatus")) $("botStatus").textContent = message;
+    if ($("dockBotStatus")) $("dockBotStatus").textContent = message;
+  };
+  const money = n => Number(n || 0).toFixed(2);
+  const digitOf = quote => {
+    const s = String(quote);
+    const decimals = (s.split(".")[1] || "");
+    return Number(decimals.slice(-1) || s.slice(-1));
+  };
+  const nextReq = () => ++state.req;
   function render() {
-    const ticks=state.ticks, n=ticks.length, counts=Array(10).fill(0);
-    ticks.forEach(t=>counts[t.digit]++);
-    const total=counts.reduce((a,b)=>a+b,0), even=counts.filter((_,i)=>i%2===0).reduce((a,b)=>a+b,0), odd=total-even;
-    if($("lastQuote")) $("lastQuote").textContent=n?ticks[n-1].quote:"—";
-    if($("lastDigit")) $("lastDigit").textContent=n?ticks[n-1].digit:"—";
-    if($("lastTickTime")) $("lastTickTime").textContent=n?new Date(ticks[n-1].epoch*1000).toLocaleTimeString():"Waiting for ticks";
-    if($("tickCount")) $("tickCount").textContent=n;
-    if($("evenOdd")) $("evenOdd").textContent=`${even} / ${odd}`;
-    if($("evenPct")) $("evenPct").textContent=total?Math.round(even/total*100)+"%":"0%";
-    if($("oddPct")) $("oddPct").textContent=total?Math.round(odd/total*100)+"%":"0%";
-    if($("evenBar")) $("evenBar").style.width=total?even/total*100+"%":"0%";
-    if($("oddBar")) $("oddBar").style.width=total?odd/total*100+"%":"0%";
-    if($("windowTag")) $("windowTag").textContent=`Last ${$("windowSize")?.value||50} ticks`;
-    if($("digitGrid")) $("digitGrid").innerHTML=counts.map((c,d)=>`<div class="digit-cell"><div class="n">${d}</div><div class="pct">${total?(c/total*100).toFixed(1):"0.0"}%</div><div class="count">${c}</div></div>`).join("");
-    if($("eoHistory")) $("eoHistory").innerHTML=ticks.slice().reverse().slice(0,50).map(t=>`<span class="eo-chip ${t.digit%2?"odd":""}">${t.digit} · ${t.digit%2?"O":"E"}</span>`).join("")||'<span class="muted-text">No ticks yet</span>';
-    if($("tickTape")) $("tickTape").innerHTML=ticks.slice().reverse().slice(0,35).map(t=>`<div class="tick-item"><b>${t.quote}</b><em>${t.digit}</em><small>${new Date(t.epoch*1000).toLocaleTimeString()}</small></div>`).join("")||'<span class="muted-text">Waiting for live market data…</span>';
+    const ticks = state.ticks, n = ticks.length, counts = Array(10).fill(0);
+    ticks.forEach(t => counts[t.digit]++);
+    const total = counts.reduce((a,b) => a+b,0);
+    const even = counts.filter((_,i) => i%2===0).reduce((a,b)=>a+b,0), odd = total-even;
+    if ($("lastQuote")) $("lastQuote").textContent = n ? ticks[n-1].quote : "—";
+    if ($("lastDigit")) $("lastDigit").textContent = n ? ticks[n-1].digit : "—";
+    if ($("lastTickTime")) $("lastTickTime").textContent = n ? new Date(ticks[n-1].epoch*1000).toLocaleTimeString() : "Waiting for ticks";
+    if ($("tickCount")) $("tickCount").textContent = n;
+    if ($("evenOdd")) $("evenOdd").textContent = even + " / " + odd;
+    if ($("evenPct")) $("evenPct").textContent = total ? Math.round(even/total*100)+"%" : "0%";
+    if ($("oddPct")) $("oddPct").textContent = total ? Math.round(odd/total*100)+"%" : "0%";
+    if ($("evenBar")) $("evenBar").style.width = total ? even/total*100+"%" : "0%";
+    if ($("oddBar")) $("oddBar").style.width = total ? odd/total*100+"%" : "0%";
+    if ($("windowTag")) $("windowTag").textContent = "Last " + ($("windowSize")?.value || 50) + " ticks";
+    if ($("digitGrid")) $("digitGrid").innerHTML = counts.map((c,d)=>'<div class="digit-cell"><div class="n">'+d+'</div><div class="pct">'+(total?(c/total*100).toFixed(1):"0.0")+'%</div><div class="count">'+c+'</div></div>').join("");
+    if ($("eoHistory")) $("eoHistory").innerHTML = ticks.slice().reverse().slice(0,50).map(t=>'<span class="eo-chip '+(t.digit%2?"odd":"")+'">'+t.digit+' · '+(t.digit%2?"O":"E")+'</span>').join("") || '<span class="muted-text">No ticks yet</span>';
+    if ($("tickTape")) $("tickTape").innerHTML = ticks.slice().reverse().slice(0,35).map(t=>'<div class="tick-item"><b>'+t.quote+'</b><em>'+t.digit+'</em><small>'+new Date(t.epoch*1000).toLocaleTimeString()+'</small></div>').join("") || '<span class="muted-text">Waiting for live market data…</span>';
+  }
+  function addTick(t) {
+    const epoch = Number(t.epoch);
+    if (state.ticks.length && state.ticks[state.ticks.length-1].epoch === epoch) return;
+    state.ticks.push({quote:t.quote,digit:digitOf(t.quote),epoch:epoch});
+    const max = Number($("windowSize")?.value || 50);
+    if (state.ticks.length > max) state.ticks = state.ticks.slice(-max);
+    render();
+    onMarketTick(state.ticks[state.ticks.length-1]);
   }
   function connectFeed() {
-    if(state.ws) state.ws.close();
-    const symbol=$("marketSelect")?.value||"1HZ100V";
-    const ws=new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
-    state.ws=ws;
-    ws.onopen=()=>{ ws.send(JSON.stringify({ticks:symbol,subscribe:1})); $("feedStatus").textContent="CONNECTED"; $("connectionPill")?.classList.add("ok"); };
-    ws.onmessage=ev=>{
-      const m=JSON.parse(ev.data);
-      if(m.error){show(m.error.message,true);return;}
-      if(m.msg_type==="tick"&&m.tick){
-        const t=m.tick; state.ticks.push({quote:t.quote,digit:digitOf(t.quote),epoch:t.epoch});
-        const max=Number($("windowSize")?.value||50); if(state.ticks.length>max)state.ticks=state.ticks.slice(-max);
-        render();
-      }
+    if (state.publicWs) state.publicWs.close();
+    const symbol = $("marketSelect")?.value || "1HZ100V";
+    const ws = new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
+    state.publicWs = ws;
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ticks:symbol,subscribe:1}));
+      if ($("feedStatus")) $("feedStatus").textContent = "CONNECTED";
+      $("connectionPill")?.classList.add("ok");
     };
-    ws.onerror=()=>{ $("feedStatus").textContent="FEED ERROR"; };
-    ws.onclose=()=>{ $("feedStatus").textContent="DISCONNECTED"; };
+    ws.onmessage = ev => {
+      let m; try { m=JSON.parse(ev.data); } catch { return; }
+      if (m.error) { show(m.error.message,true); return; }
+      if (m.msg_type === "tick" && m.tick) addTick(m.tick);
+    };
+    ws.onerror = () => { if ($("feedStatus")) $("feedStatus").textContent="FEED ERROR"; };
+    ws.onclose = () => { if ($("feedStatus")) $("feedStatus").textContent="DISCONNECTED"; };
   }
   async function loadSession() {
     try {
-      const s=await fetch("/api/session").then(r=>r.json());
-      if(s.connected){ $("loginBtn")?.classList.add("hidden"); $("logoutBtn")?.classList.remove("hidden"); $("accountConnect")?.classList.add("hidden"); $("accountControls")?.classList.remove("hidden"); $("tradeModeTag").textContent="OAUTH CONNECTED"; $("accountLabel").textContent="Select a trading account"; $("balanceLabel").textContent="Deriv authorised · account not selected"; await loadAccounts(); } else { $("loginBtn")?.classList.remove("hidden"); $("logoutBtn")?.classList.add("hidden"); $("accountConnect")?.classList.remove("hidden"); $("accountControls")?.classList.add("hidden"); $("tradeModeTag").textContent="NOT CONNECTED"; $("accountLabel").textContent="Not connected"; $("balanceLabel").textContent="Connect Deriv to load accounts"; }
+      const s = await fetch("/api/session").then(r=>r.json());
+      if (s.connected) {
+        $("loginBtn")?.classList.add("hidden"); $("logoutBtn")?.classList.remove("hidden");
+        $("accountConnect")?.classList.add("hidden"); $("accountControls")?.classList.remove("hidden");
+        $("tradeModeTag").textContent="OAUTH CONNECTED"; $("accountLabel").textContent="Select a trading account";
+        $("balanceLabel").textContent="Deriv authorised · account not selected"; await loadAccounts();
+      } else {
+        $("loginBtn")?.classList.remove("hidden"); $("logoutBtn")?.classList.add("hidden");
+        $("accountConnect")?.classList.remove("hidden"); $("accountControls")?.classList.add("hidden");
+        $("tradeModeTag").textContent="NOT CONNECTED"; $("accountLabel").textContent="Not connected";
+        $("balanceLabel").textContent="Connect Deriv to load accounts";
+      }
     } catch {}
   }
   async function loadAccounts() {
     try {
       const r=await fetch("/api/accounts"), data=await r.json();
-      if(!r.ok) throw new Error(data.error||"Unable to load accounts");
-      // Deriv's Options API may return the account list directly in data.data
-      // or nested under an accounts property. Normalize both response shapes.
-      const payload=data?.data ?? data;
-      state.accounts = Array.isArray(payload) ? payload
-        : Array.isArray(payload?.accounts) ? payload.accounts
-        : Array.isArray(data?.accounts) ? data.accounts
-        : [];
+      if(!r.ok) throw new Error(data.error || "Unable to load accounts");
+      const p=data?.data ?? data;
+      state.accounts=Array.isArray(p)?p:(Array.isArray(p?.accounts)?p.accounts:(Array.isArray(data?.accounts)?data.accounts:[]));
       const select=$("accountSelect");
-      select.innerHTML=state.accounts.map(a=>`<option value="${a.account_id||a.id}">${a.account_id||a.id} · ${a.account_type||a.type||"Account"} · ${a.currency||""}</option>`).join("");
-      if(!state.accounts.length){ $("accountLabel").textContent="Authorised · no account selected"; $("balanceLabel").textContent="Deriv login succeeded, but no Options account was returned"; $("tradeModeTag").textContent="ACCOUNT NOT SELECTED"; show("Deriv login is successful, but the API returned no Options trading accounts. This is not a dashboard login failure; the account list from Deriv is empty.",true); } else { $("accountLabel").textContent="Choose an account below"; $("balanceLabel").textContent=`${state.accounts.length} Deriv account(s) available`; $("tradeModeTag").textContent="SELECT ACCOUNT"; }
-    } catch(e){show(e.message,true);}
+      select.innerHTML='<option value="">Select DEMO account</option>'+state.accounts.map(a=>{
+        const id=a.account_id||a.id||"";
+        const type=String(a.account_type||a.type||a.landing_company_name||"").toLowerCase();
+        const demo=type.includes("demo")||type.includes("virtual")||String(id).toUpperCase().startsWith("VRTC");
+        return '<option value="'+String(id).replace(/"/g,"")+'" '+(demo?"":"disabled")+'> '+id+' · '+(demo?"DEMO":"REAL — LOCKED")+' · '+(a.currency||"")+'</option>';
+      }).join("");
+      const demos=state.accounts.filter(a=>{
+        const type=String(a.account_type||a.type||"").toLowerCase(), id=String(a.account_id||a.id||"").toUpperCase();
+        return type.includes("demo")||type.includes("virtual")||id.startsWith("VRTC");
+      });
+      if(!demos.length) {
+        $("accountLabel").textContent="No demo account found"; $("balanceLabel").textContent="Real account access is locked for safety";
+        $("tradeModeTag").textContent="DEMO REQUIRED";
+        show("No demo Options account was returned. Real-account trading is disabled.",true);
+      } else {
+        $("accountLabel").textContent="Choose your DEMO account"; $("balanceLabel").textContent=demos.length+" demo account(s) available";
+        $("tradeModeTag").textContent="DEMO REQUIRED";
+      }
+    } catch(e) { show(e.message,true); }
+  }
+  function setControls(ready) {
+    $("startBot").disabled=!ready; $("pauseBot").disabled=true; $("stopBot").disabled=true;
+    $("dockStart").disabled=!ready; $("dockPause").disabled=true; $("dockStop").disabled=true;
   }
   async function chooseAccount() {
-    const id=$("accountSelect")?.value; if(!id)return show("Choose an account first.",true);
+    const id=$("accountSelect")?.value;
+    if(!id) return show("Select a DEMO account. Real accounts cannot be used.",true);
+    const account=state.accounts.find(a=>String(a.account_id||a.id)===String(id));
+    const type=String(account?.account_type||account?.type||"").toLowerCase();
+    if(!(type.includes("demo")||type.includes("virtual")||String(id).toUpperCase().startsWith("VRTC"))) return show("REAL ACCOUNT BLOCKED. Select a demo account.",true);
     try {
+      if(state.tradeWs) state.tradeWs.close();
+      setControls(false); status("Connecting to Deriv demo account…");
       const r=await fetch("/api/account/otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:id})});
-      const data=await r.json(); if(!r.ok)throw new Error(data.error||"Account connection failed");
-      const url=data.data?.url||data.url;
-      if(!url)throw new Error("Deriv did not return a WebSocket URL.");
-      state.account={id,url};
-      $("accountNote").textContent="Account authorised. Trading controls remain locked until the strategy execution module is fully validated.";
-      $("accountLabel").textContent=id;
-      $("balanceLabel").textContent="Trading account authorised · balance updates pending";
-      $("tradeModeTag").textContent="ACCOUNT AUTHORISED";
-      show("Deriv account authorised. Live order execution is intentionally locked until the strategy engine has been validated on demo.");
-      $("startBot").disabled=true;
-    } catch(e){show(e.message,true);}
+      const data=await r.json(); if(!r.ok) throw new Error(data.error||"Account connection failed");
+      const url=data?.data?.url||data?.url;
+      if(!url || !String(url).includes("/ws/demo")) throw new Error("Deriv did not return a demo-only WebSocket URL. Trading remains locked.");
+      state.account={id:id,url:url}; state.currency=account.currency||"USD";
+      const ws=new WebSocket(url); state.tradeWs=ws;
+      ws.onopen=()=>{
+        state.socketReady=true;
+        ws.send(JSON.stringify({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()}));
+        ws.send(JSON.stringify({balance:1,subscribe:1,req_id:nextReq()}));
+        $("accountLabel").textContent=id+" · DEMO";
+        $("balanceLabel").textContent="Demo account connected · "+state.currency;
+        $("tradeModeTag").textContent="DEMO CONNECTED";
+        $("accountNote").textContent="Demo account authenticated. Real trading is blocked.";
+        setControls(true); status("Demo connected · ready to start");
+        show("Demo account connected. Bot is ready; no trade is placed until you press Start.");
+      };
+      ws.onmessage=onTradeMessage;
+      ws.onerror=()=>{state.socketReady=false;setControls(false);status("Demo connection error · trading locked");show("Demo WebSocket connection failed.",true);};
+      ws.onclose=()=>{state.socketReady=false;state.running=false;setControls(false);status("Demo disconnected · trading stopped");};
+    } catch(e) { state.socketReady=false; setControls(false); status("Account connection failed"); show(e.message,true); }
+  }
+  function send(obj) {
+    if(!state.tradeWs || state.tradeWs.readyState!==WebSocket.OPEN) throw new Error("Demo trading connection is not open");
+    state.tradeWs.send(JSON.stringify(obj));
+  }
+  function request(payload, timeoutMs) {
+    const id=nextReq(); payload.req_id=id;
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{state.requestMap.delete(id);reject(new Error("Deriv request timed out"));},timeoutMs||12000);
+      state.requestMap.set(id,{resolve:resolve,reject:reject,timer:timer});
+      try { send(payload); } catch(e) { clearTimeout(timer);state.requestMap.delete(id);reject(e); }
+    });
+  }
+  function onTradeMessage(ev) {
+    let m; try {m=JSON.parse(ev.data);} catch{return;}
+    if(m.req_id && state.requestMap.has(m.req_id)) {
+      const p=state.requestMap.get(m.req_id); state.requestMap.delete(m.req_id);clearTimeout(p.timer);
+      if(m.error) p.reject(new Error(m.error.message||"Deriv rejected request")); else p.resolve(m);
+    }
+    if(m.error) { show(m.error.message,true); return; }
+    if(m.msg_type==="tick" && m.tick) addTick(m.tick);
+    if(m.msg_type==="balance" && m.balance) $("balanceLabel").textContent="DEMO · "+m.balance.currency+" "+money(m.balance.balance);
+    if(m.msg_type==="proposal_open_contract" && m.proposal_open_contract) handleContract(m.proposal_open_contract);
+  }
+  async function buyContract(contractType, barrier, stake, kind, batchId) {
+    const symbol=$("marketSelect").value;
+    const proposalMsg=await request({
+      proposal:1,amount:Number(stake),basis:"stake",contract_type:contractType,
+      currency:state.currency,duration:1,duration_unit:"t",barrier:String(barrier),
+      underlying_symbol:symbol
+    });
+    const proposal=proposalMsg.proposal;
+    if(!proposal?.id || !Number.isFinite(Number(proposal.ask_price))) throw new Error("Deriv returned an invalid price proposal");
+    const buyMsg=await request({buy:proposal.id,price:Number(proposal.ask_price)});
+    const bought=buyMsg.buy;
+    if(!bought?.contract_id) throw new Error("Deriv did not confirm the purchase");
+    const item={id:String(bought.contract_id),kind:kind,batchId:batchId,stake:Number(stake),settled:false,profit:null};
+    state.active.set(item.id,item);
+    send({proposal_open_contract:1,contract_id:Number(bought.contract_id),subscribe:1,req_id:nextReq()});
+    addHistory("OPEN",kind+" "+barrier,item.stake,"Contract "+item.id);
+    status("Trade opened · "+kind+" · "+money(item.stake)+" "+state.currency);
+    return item;
+  }
+  async function enterNormal() {
+    const base=Number($("stake").value), cap=Number($("maxStake").value);
+    if(!(base>0) || base>cap) return stopWithError("Stake must be above zero and within the maximum stake cap.");
+    state.currentStake=Math.min(state.currentStake||base,cap);
+    try { await buyContract("DIGITOVER",2,state.currentStake,"OVER 2",null); }
+    catch(e){ stopWithError("Could not open Over 2: "+e.message); }
+  }
+  async function enterRecovery() {
+    if(!state.recoveryPending || !state.running || state.paused) return;
+    state.recoveryPending=false;
+    const base=Number($("stake").value), mult=Number($("multiplier").value), cap=Number($("maxStake").value);
+    const stake=Math.min(state.recoveryStake || base*mult,cap);
+    if(!(stake>0) || !(mult>=1)) return stopWithError("Invalid recovery stake or multiplier.");
+    const batch="R"+Date.now();
+    state.recoveryBatch={id:batch,items:[],done:0,net:0,stake:stake};
+    try {
+      // Both proposals are requested and bought on the same market tick.
+      const results=await Promise.all([
+        buyContract("DIGITOVER",5,stake,"RECOVERY OVER 5",batch),
+        buyContract("DIGITUNDER",5,stake,"RECOVERY UNDER 5",batch)
+      ]);
+      state.recoveryBatch.items=results.map(x=>x.id);
+      status("Recovery pair opened · Over 5 + Under 5");
+    } catch(e) { stopWithError("Recovery pair failed: "+e.message+" · bot stopped to prevent uncontrolled staking."); }
+  }
+  function onMarketTick(tick) {
+    if(!state.running || state.paused || !state.socketReady) return;
+    if(state.recoveryPending) { enterRecovery(); return; }
+    if(state.recoveryBatch || state.active.size) return;
+    const n=state.ticks.length;
+    if(n<2 || state.lastEntryEpoch===tick.epoch) return;
+    const last=state.ticks[n-1], prev=state.ticks[n-2];
+    if([0,1,2].includes(last.digit) && [0,1,2].includes(prev.digit)) {
+      state.lastEntryEpoch=tick.epoch;
+      enterNormal();
+    }
+  }
+  function handleContract(c) {
+    const id=String(c.contract_id||""); const item=state.active.get(id);
+    if(!item || item.settled) return;
+    if(c.is_sold || c.is_expired) {
+      item.settled=true; item.profit=Number(c.profit||0);
+      addHistory(item.profit>0?"WIN":"LOSS",item.kind,item.stake,(item.profit>=0?"+":"")+money(item.profit)+" "+state.currency);
+      state.active.delete(id);
+      if(item.kind==="OVER 2") {
+        if(item.profit>0) {
+          state.wins++; state.currentStake=Number($("stake").value);
+          if(state.wins>=Number($("stopWins").value)) finishBot("Profit target reached: "+state.wins+" profitable trades.");
+        } else {
+          state.recoveryStake=Math.min(Number($("stake").value)*Number($("multiplier").value),Number($("maxStake").value));
+          state.recoveryPending=true;
+          status("Over 2 lost · recovery pair queued for next tick");
+        }
+      } else if(item.batchId && state.recoveryBatch && item.batchId===state.recoveryBatch.id) {
+        state.recoveryBatch.done++; state.recoveryBatch.net+=item.profit;
+        if(state.recoveryBatch.done===2) {
+          const net=state.recoveryBatch.net; state.recoveryBatch=null;
+          if(net>0) {
+            state.wins++; state.currentStake=Number($("stake").value);
+            if(state.wins>=Number($("stopWins").value)) finishBot("Profit target reached: "+state.wins+" profitable trades.");
+            else status("Recovery pair net profit "+money(net)+" "+state.currency+" · scanning again");
+          } else {
+            state.currentStake=Math.min(Number($("stake").value)*Math.pow(Number($("multiplier").value),2),Number($("maxStake").value));
+            state.recoveryStake=state.currentStake; state.recoveryPending=true;
+            status("Recovery pair net "+money(net)+" · next recovery queued");
+          }
+        }
+      }
+      if(state.running && !state.paused && !state.recoveryPending && !state.recoveryBatch && state.active.size===0) status("Trade settled · scanning last two digits");
+      updateTradeButtons();
+    }
+  }
+  function addHistory(result,kind,stake,detail) {
+    state.history.unshift({result:result,kind:kind,stake:stake,detail:detail,time:new Date().toLocaleTimeString()});
+    state.history=state.history.slice(0,50);
+    if($("tradeHistory")) $("tradeHistory").innerHTML=state.history.map(h=>'<div class="trade-row"><b>'+h.result+'</b><span>'+h.kind+' · '+money(h.stake)+' '+state.currency+'</span><small>'+h.detail+' · '+h.time+'</small></div>').join("");
+  }
+  function updateTradeButtons() {
+    $("pauseBot").disabled=!state.running; $("stopBot").disabled=!state.stopped;
+    $("dockPause").disabled=!state.running; $("dockStop").disabled=!state.stopped;
+  }
+  function finishBot(message) {
+    state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
+    setControls(state.socketReady);updateTradeButtons();status("Bot stopped · "+message);
+    show(message);
+  }
+  function stopWithError(message) {
+    state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
+    setControls(state.socketReady);updateTradeButtons();status("BOT STOPPED · "+message);show(message,true);
+  }
+  function startBot() {
+    if(!state.socketReady || !state.account || !String(state.account.url).includes("/ws/demo")) return show("Connect a DEMO account first. Real trading is blocked.",true);
+    const base=Number($("stake").value), cap=Number($("maxStake").value), mult=Number($("multiplier").value), target=Number($("stopWins").value);
+    if(!(base>0&&cap>=base&&mult>=1&&target>=1)) return show("Check stake, maximum stake, multiplier and win target settings.",true);
+    state.baseStake=base;state.currentStake=base;state.wins=0;state.running=true;state.paused=false;state.stopped=false;
+    state.recoveryPending=false;state.recoveryBatch=null;state.lastEntryEpoch=null;
+    $("startBot").disabled=true;updateTradeButtons();
+    status("BOT RUNNING · DEMO ONLY · waiting for two qualifying digits");
+    show("Bot started on DEMO. Normal entries require the last two digits to both be 0, 1 or 2.");
+  }
+  function pauseBot() {
+    if(!state.running)return;
+    state.paused=true;status("PAUSED · open contracts are still monitored");
+    $("pauseBot").disabled=true;$("dockPause").disabled=true;
+  }
+  function stopBot() {
+    state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
+    status("STOPPED · no new trades; existing contracts remain monitored");
+    $("startBot").disabled=!state.socketReady;updateTradeButtons();
   }
   $("loginBtn")?.addEventListener("click",()=>location.href="/oauth/login");
   $("loginBtn2")?.addEventListener("click",()=>location.href="/oauth/login");
   $("selectAccountBtn")?.addEventListener("click",chooseAccount);
   $("refreshBtn")?.addEventListener("click",()=>{hideNotice();connectFeed();});
-  $("marketSelect")?.addEventListener("change",connectFeed);
-  $("windowSize")?.addEventListener("change",()=>{const max=Number($("windowSize").value);state.ticks=state.ticks.slice(-max);render();});
+  $("marketSelect")?.addEventListener("change",()=>{connectFeed();if(state.socketReady)send({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()});});
+  $("windowSize")?.addEventListener("change",()=>{state.ticks=state.ticks.slice(-Number($("windowSize").value));render();});
   $("logoutBtn")?.addEventListener("click",async()=>{await fetch("/oauth/logout",{method:"POST"});location.reload();});
-  $("startBot")?.addEventListener("click",()=>show("Trading is locked pending demo validation of the contract execution engine.",true));
+  $("startBot")?.addEventListener("click",startBot);
   $("dockStart")?.addEventListener("click",()=>$("startBot")?.click());
   $("dockOpen")?.addEventListener("click",()=>$("botBody")?.scrollIntoView({behavior:"smooth"}));
-  $("pauseBot")?.addEventListener("click",()=>show("No trades are running."));
-  $("stopBot")?.addEventListener("click",()=>show("No trades are running."));
-  $("dockPause")?.addEventListener("click",()=>$("pauseBot")?.click());
-  $("dockStop")?.addEventListener("click",()=>$("stopBot")?.click());
+  $("pauseBot")?.addEventListener("click",pauseBot);
+  $("dockPause")?.addEventListener("click",pauseBot);
+  $("stopBot")?.addEventListener("click",stopBot);
+  $("dockStop")?.addEventListener("click",stopBot);
   $("collapseBot")?.addEventListener("click",()=>$("botBody")?.classList.toggle("hidden-body"));
+  $("clearHistory")?.addEventListener("click",()=>{state.history=[];$("tradeHistory").innerHTML='<div class="empty-state">No trades recorded in this session.</div>';});
   $("botFile")?.addEventListener("change",e=>{
     const f=e.target.files?.[0];if(!f)return;
     const reader=new FileReader();reader.onload=()=>{$("botName").textContent=f.name;$("botType").textContent=f.type||"Local file";$("botPreview").textContent=String(reader.result).slice(0,12000);$("botDrop")?.classList.add("hidden");$("botLoaded")?.classList.remove("hidden");};reader.readAsText(f);
   });
   $("removeBot")?.addEventListener("click",()=>{$("botLoaded")?.classList.add("hidden");$("dropZone")?.classList.remove("hidden");});
-  connectFeed();loadSession();
+  connectFeed();loadSession();setControls(false);status("Bot stopped · connect a demo account");
 })();
