@@ -85,11 +85,25 @@ app.post("/api/account/otp", requireAuth, async (req,res) => {
   const accountId = String(req.body?.accountId || "");
   if (!/^[A-Za-z0-9_-]{3,80}$/.test(accountId)) return res.status(400).json({ error:"Invalid account ID" });
   try {
+    // Enforce demo-only access on the server, not just in the browser UI.
+    const listResponse = await fetch(API + "/trading/v1/options/accounts", {
+      headers:{ Authorization:`Bearer ${req.session.accessToken}` }
+    });
+    const listData = await listResponse.json();
+    if (!listResponse.ok) return res.status(listResponse.status).json({ error:listData.errors?.[0]?.message || "Could not verify account type" });
+    const payload = listData?.data ?? listData;
+    const accounts = Array.isArray(payload) ? payload : (Array.isArray(payload?.accounts) ? payload.accounts : (Array.isArray(listData?.accounts) ? listData.accounts : []));
+    const account = accounts.find(a => String(a.account_id || a.id) === accountId);
+    const accountType = String(account?.account_type || account?.type || "").toLowerCase();
+    const isDemo = accountType.includes("demo") || accountType.includes("virtual") || accountId.toUpperCase().startsWith("VRTC");
+    if (!account || !isDemo) return res.status(403).json({ error:"Demo accounts only. Real-account trading is disabled in this dashboard." });
     const r = await fetch(`${API}/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`, {
       method:"POST", headers:{ Authorization:`Bearer ${req.session.accessToken}`, "Content-Type":"application/json" }, body:"{}"
     });
     const data = await r.json();
-    if (!r.ok) return res.status(r.status).json({ error:data.errors?.[0]?.message || "Could not connect account" });
+    if (!r.ok) return res.status(r.status).json({ error:data.errors?.[0]?.message || "Could not connect demo account" });
+    const wsUrl = data?.data?.url || data?.url;
+    if (!wsUrl || !String(wsUrl).includes("/ws/demo")) return res.status(502).json({ error:"Deriv did not return a demo WebSocket URL. Trading remains locked." });
     res.json(data);
   } catch { res.status(502).json({ error:"Could not reach Deriv account service." }); }
 });
