@@ -47,7 +47,7 @@
   async function loadSession() {
     try {
       const s=await fetch("/api/session").then(r=>r.json());
-      if(s.connected){ $("loginBtn")?.classList.add("hidden"); $("logoutBtn")?.classList.remove("hidden"); $("accountConnect")?.classList.add("hidden"); $("accountControls")?.classList.remove("hidden"); $("tradeModeTag").textContent="CONNECTED"; await loadAccounts(); }
+      if(s.connected){ $("loginBtn")?.classList.add("hidden"); $("logoutBtn")?.classList.remove("hidden"); $("accountConnect")?.classList.add("hidden"); $("accountControls")?.classList.remove("hidden"); $("tradeModeTag").textContent="OAUTH CONNECTED"; $("accountLabel").textContent="Select a trading account"; $("balanceLabel").textContent="Deriv authorised · account not selected"; await loadAccounts(); } else { $("loginBtn")?.classList.remove("hidden"); $("logoutBtn")?.classList.add("hidden"); $("accountConnect")?.classList.remove("hidden"); $("accountControls")?.classList.add("hidden"); $("tradeModeTag").textContent="NOT CONNECTED"; $("accountLabel").textContent="Not connected"; $("balanceLabel").textContent="Connect Deriv to load accounts"; }
     } catch {}
   }
   async function loadAccounts() {
@@ -63,7 +63,7 @@
         : [];
       const select=$("accountSelect");
       select.innerHTML=state.accounts.map(a=>`<option value="${a.account_id||a.id}">${a.account_id||a.id} · ${a.account_type||a.type||"Account"} · ${a.currency||""}</option>`).join("");
-      if(!state.accounts.length) show("Connected, but Deriv returned no Options accounts. Check that the OAuth app has the trade scope.",true);
+      if(!state.accounts.length){ $("accountLabel").textContent="Authorised · no account selected"; $("balanceLabel").textContent="Deriv login succeeded, but no Options account was returned"; $("tradeModeTag").textContent="ACCOUNT NOT SELECTED"; show("Deriv login is successful, but the API returned no Options trading accounts. This is not a dashboard login failure; the account list from Deriv is empty.",true); } else { $("accountLabel").textContent="Choose an account below"; $("balanceLabel").textContent=`${state.accounts.length} Deriv account(s) available`; $("tradeModeTag").textContent="SELECT ACCOUNT"; }
     } catch(e){show(e.message,true);}
   }
   async function chooseAccount() {
@@ -76,7 +76,8 @@
       state.account={id,url};
       $("accountNote").textContent="Account authorised. Trading controls remain locked until the strategy execution module is fully validated.";
       $("accountLabel").textContent=id;
-      $("balanceLabel").textContent="Account connected · balance updates pending";
+      $("balanceLabel").textContent="Trading account authorised · balance updates pending";
+      $("tradeModeTag").textContent="ACCOUNT AUTHORISED";
       show("Deriv account authorised. Live order execution is intentionally locked until the strategy engine has been validated on demo.");
       $("startBot").disabled=true;
     } catch(e){show(e.message,true);}
