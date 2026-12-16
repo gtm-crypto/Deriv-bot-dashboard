@@ -115,7 +115,9 @@
       $("accountLabel").textContent="Choose your DEMO account";
       $("balanceLabel").textContent=demos.length+" demo Options account(s) available";
       $("tradeModeTag").textContent="DEMO READY";
-      show("Demo Options account is ready. Select it, then press Use selected account.");
+      select.value=String(demos[0].account_id||demos[0].id||"");
+      show("Demo Options account found. Connecting it automatically…");
+      await chooseAccount();
     } catch(e) {
       $("accountLabel").textContent="Demo setup required";
       $("balanceLabel").textContent=e.message;
