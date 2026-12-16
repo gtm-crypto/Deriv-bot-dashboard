@@ -16,4 +16,4 @@ services:
       - key: DERIV_CLIENT_ID
         sync: false
       - key: DERIV_REDIRECT_URI
-        value: https://deriv-bot-dashboard-rwym.onrender.com/oauth/callback
+        value: https://deriv-bot-dashboard-3.onrender.com/oauth/callback
