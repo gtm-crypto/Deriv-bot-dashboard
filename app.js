@@ -135,7 +135,6 @@
       const ws=new WebSocket(url); state.tradeWs=ws;
       ws.onopen=()=>{
         state.socketReady=true;
-        ws.send(JSON.stringify({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()}));
         ws.send(JSON.stringify({balance:1,subscribe:1,req_id:nextReq()}));
         $("accountLabel").textContent=id+" · DEMO";
         $("balanceLabel").textContent="Demo account connected · "+state.currency;
@@ -314,7 +313,7 @@
   $("loginBtn2")?.addEventListener("click",()=>location.href="/oauth/login");
   $("selectAccountBtn")?.addEventListener("click",chooseAccount);
   $("refreshBtn")?.addEventListener("click",()=>{hideNotice();connectFeed();});
-  $("marketSelect")?.addEventListener("change",()=>{state.ticks=[];render();connectFeed();if(state.socketReady)send({ticks:$("marketSelect").value,subscribe:1,req_id:nextReq()});});
+  $("marketSelect")?.addEventListener("change",()=>{state.ticks=[];render();connectFeed();});
   $("windowSize")?.addEventListener("change",()=>{state.ticks=state.ticks.slice(-Number($("windowSize").value));render();});
   $("logoutBtn")?.addEventListener("click",async()=>{await fetch("/oauth/logout",{method:"POST"});location.reload();});
   $("startBot")?.addEventListener("click",startBot);
