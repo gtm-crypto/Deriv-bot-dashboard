@@ -95,7 +95,7 @@ app.post("/api/account/otp", requireAuth, async (req,res) => {
     const accounts = Array.isArray(payload) ? payload : (Array.isArray(payload?.accounts) ? payload.accounts : (Array.isArray(listData?.accounts) ? listData.accounts : []));
     const account = accounts.find(a => String(a.account_id || a.id) === accountId);
     const accountType = String(account?.account_type || account?.type || "").toLowerCase();
-    const isDemo = accountType.includes("demo") || accountType.includes("virtual") || accountId.toUpperCase().startsWith("VRTC");
+    const isDemo = accountType.includes("demo") || accountType.includes("virtual") || account?.is_virtual === true || accountId.toUpperCase().startsWith("VRTC");
     if (!account || !isDemo) return res.status(403).json({ error:"Demo accounts only. Real-account trading is disabled in this dashboard." });
     const r = await fetch(`${API}/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`, {
       method:"POST", headers:{ Authorization:`Bearer ${req.session.accessToken}`, "Content-Type":"application/json" }, body:"{}"
