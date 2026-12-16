@@ -102,7 +102,7 @@
       }).join("");
       const demos=state.accounts.filter(a=>{
         const type=String(a.account_type||a.type||"").toLowerCase(), id=String(a.account_id||a.id||"").toUpperCase();
-        return type.includes("demo")||type.includes("virtual")||id.startsWith("VRTC");
+        return type.includes("demo")||type.includes("virtual")||a.is_virtual===true||id.startsWith("VRTC");
       });
       if(!demos.length) {
         $("accountLabel").textContent="No demo account found"; $("balanceLabel").textContent="Real account access is locked for safety";
@@ -123,7 +123,7 @@
     if(!id) return show("Select a DEMO account. Real accounts cannot be used.",true);
     const account=state.accounts.find(a=>String(a.account_id||a.id)===String(id));
     const type=String(account?.account_type||account?.type||"").toLowerCase();
-    if(!(type.includes("demo")||type.includes("virtual")||String(id).toUpperCase().startsWith("VRTC"))) return show("REAL ACCOUNT BLOCKED. Select a demo account.",true);
+    if(!(type.includes("demo")||type.includes("virtual")||account?.is_virtual===true||String(id).toUpperCase().startsWith("VRTC"))) return show("REAL ACCOUNT BLOCKED. Select a demo account.",true);
     try {
       if(state.tradeWs) state.tradeWs.close();
       setControls(false); status("Connecting to Deriv demo account…");
@@ -273,8 +273,8 @@
     if($("tradeHistory")) $("tradeHistory").innerHTML=state.history.map(h=>'<div class="trade-row"><b>'+h.result+'</b><span>'+h.kind+' · '+money(h.stake)+' '+state.currency+'</span><small>'+h.detail+' · '+h.time+'</small></div>').join("");
   }
   function updateTradeButtons() {
-    $("pauseBot").disabled=!state.running || state.paused; $("stopBot").disabled=state.stopped;
-    $("dockPause").disabled=!state.running || state.paused; $("dockStop").disabled=state.stopped;
+    $("pauseBot").disabled=!state.running; $("stopBot").disabled=state.stopped;
+    $("dockPause").disabled=!state.running; $("dockStop").disabled=state.stopped;
   }
   function finishBot(message) {
     state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
@@ -291,19 +291,24 @@
     if(!(base>0&&cap>=base&&mult>=1&&target>=1)) return show("Check stake, maximum stake, multiplier and win target settings.",true);
     state.baseStake=base;state.currentStake=base;state.wins=0;state.running=true;state.paused=false;state.stopped=false;
     state.recoveryPending=false;state.recoveryBatch=null;state.lastEntryEpoch=null;
-    $("startBot").disabled=true;updateTradeButtons();
+    $("pauseBot").textContent="Ⅱ Pause";$("dockPause").textContent="Ⅱ";
+    $("startBot").disabled=true;$("dockStart").disabled=true;updateTradeButtons();
     status("BOT RUNNING · DEMO ONLY · waiting for two qualifying digits");
     show("Bot started on DEMO. Normal entries require the last two digits to both be 0, 1 or 2.");
   }
   function pauseBot() {
     if(!state.running)return;
-    state.paused=true;status("PAUSED · open contracts are still monitored");
-    $("pauseBot").disabled=true;$("dockPause").disabled=true;
+    state.paused=!state.paused;
+    $("pauseBot").textContent=state.paused?"▶ Resume":"Ⅱ Pause";
+    $("dockPause").textContent=state.paused?"▶":"Ⅱ";
+    status(state.paused?"PAUSED · open contracts are still monitored":"RESUMED · scanning for the entry rule");
+    updateTradeButtons();
   }
   function stopBot() {
     state.running=false;state.paused=false;state.stopped=true;state.recoveryPending=false;
+    $("pauseBot").textContent="Ⅱ Pause";$("dockPause").textContent="Ⅱ";
     status("STOPPED · no new trades; existing contracts remain monitored");
-    $("startBot").disabled=!state.socketReady;updateTradeButtons();
+    $("startBot").disabled=!state.socketReady;$("dockStart").disabled=!state.socketReady;updateTradeButtons();
   }
   $("loginBtn")?.addEventListener("click",()=>location.href="/oauth/login");
   $("loginBtn2")?.addEventListener("click",()=>location.href="/oauth/login");
