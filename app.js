@@ -314,6 +314,7 @@
           state.wins++; state.currentStake=Number($("stake").value);
           if(state.wins>=Number($("stopWins").value)) finishBot("Profit target reached: "+state.wins+" profitable trades.");
         } else {
+          state.wins=0; // A losing normal trade breaks the consecutive-win streak.
           state.recoveryStake=Math.min(Number($("stake").value)*Number($("multiplier").value),Number($("maxStake").value));
           state.recoveryPending=true;
           status("Over 2 lost · recovery pair queued for next tick");
@@ -327,6 +328,7 @@
             if(state.wins>=Number($("stopWins").value)) finishBot("Profit target reached: "+state.wins+" profitable trades.");
             else status("Recovery pair net profit "+money(net)+" "+state.currency+" · scanning again");
           } else {
+            state.wins=0; // A non-profitable recovery batch breaks the consecutive-win streak.
             state.recoveryStake=Math.min(batchStake*Number($("multiplier").value),Number($("maxStake").value));
             state.currentStake=state.recoveryStake; state.recoveryPending=true;
             status("Recovery pair net "+money(net)+" · next recovery queued");
