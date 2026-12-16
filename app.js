@@ -251,14 +251,14 @@
       } else if(item.batchId && state.recoveryBatch && item.batchId===state.recoveryBatch.id) {
         state.recoveryBatch.done++; state.recoveryBatch.net+=item.profit;
         if(state.recoveryBatch.done===2) {
-          const net=state.recoveryBatch.net; state.recoveryBatch=null;
+          const net=state.recoveryBatch.net; const batchStake=state.recoveryBatch.stake; state.recoveryBatch=null;
           if(net>0) {
             state.wins++; state.currentStake=Number($("stake").value);
             if(state.wins>=Number($("stopWins").value)) finishBot("Profit target reached: "+state.wins+" profitable trades.");
             else status("Recovery pair net profit "+money(net)+" "+state.currency+" · scanning again");
           } else {
-            state.currentStake=Math.min(Number($("stake").value)*Math.pow(Number($("multiplier").value),2),Number($("maxStake").value));
-            state.recoveryStake=state.currentStake; state.recoveryPending=true;
+            state.recoveryStake=Math.min(batchStake*Number($("multiplier").value),Number($("maxStake").value));
+            state.currentStake=state.recoveryStake; state.recoveryPending=true;
             status("Recovery pair net "+money(net)+" · next recovery queued");
           }
         }
