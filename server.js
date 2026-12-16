@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
-const CLIENT_ID = process.env.DERIV_CLIENT_ID;
-const REDIRECT_URI = process.env.DERIV_REDIRECT_URI;
+const CLIENT_ID = process.env.DERIV_CLIENT_ID || "35cmXz3IspWDOwm68JMud";
+const REDIRECT_URI = process.env.DERIV_REDIRECT_URI || "https://deriv-bot-dashboard-3.onrender.com/oauth/callback";
 const API = "https://api.derivws.com";
 
 app.set("trust proxy", 1);
