@@ -92,27 +92,36 @@
       const r=await fetch("/api/accounts"), data=await r.json();
       if(!r.ok) throw new Error(data.error || "Unable to load accounts");
       const p=data?.data ?? data;
-      state.accounts=Array.isArray(p)?p:(Array.isArray(p?.accounts)?p.accounts:(Array.isArray(data?.accounts)?data.accounts:[]));
+      state.accounts=Array.isArray(p)?p:(Array.isArray(p?.accounts)?p.accounts:(p?.account_id?[p]:(Array.isArray(data?.accounts)?data.accounts:[])));
+      let demos=state.accounts.filter(a=>String(a.account_type||"").toLowerCase()==="demo" || String(a.account_type||"").toLowerCase().includes("virtual") || a.is_virtual===true || String(a.account_id||a.id||"").toUpperCase().startsWith("VRTC"));
+      if(!demos.length) {
+        $("accountLabel").textContent="Preparing demo Options account…";
+        $("balanceLabel").textContent="Creating a USD demo account; no real funds are used";
+        $("tradeModeTag").textContent="SETTING UP DEMO";
+        const createdResponse=await fetch("/api/accounts/demo",{method:"POST"});
+        const createdData=await createdResponse.json();
+        if(!createdResponse.ok) throw new Error(createdData.error||"Could not prepare demo Options account");
+        const account=createdData?.data;
+        if(account?.account_id) state.accounts.push(account);
+        demos=state.accounts.filter(a=>String(a.account_type||"").toLowerCase()==="demo" || a.is_virtual===true || String(a.account_id||a.id||"").toUpperCase().startsWith("VRTC"));
+      }
       const select=$("accountSelect");
       select.innerHTML='<option value="">Select DEMO account</option>'+state.accounts.map(a=>{
         const id=a.account_id||a.id||"";
-        const type=String(a.account_type||a.type||a.landing_company_name||"").toLowerCase();
-        const demo=type.includes("demo")||type.includes("virtual")||String(id).toUpperCase().startsWith("VRTC");
-        return '<option value="'+String(id).replace(/"/g,"")+'" '+(demo?"":"disabled")+'> '+id+' · '+(demo?"DEMO":"REAL — LOCKED")+' · '+(a.currency||"")+'</option>';
+        const demo=String(a.account_type||"").toLowerCase()==="demo" || String(a.account_type||"").toLowerCase().includes("virtual") || a.is_virtual===true || String(id).toUpperCase().startsWith("VRTC");
+        return '<option value="'+String(id).replace(/"/g,"")+'" '+(demo?"":"disabled")+'>'+id+' · '+(demo?"DEMO":"REAL — LOCKED")+' · '+(a.currency||"")+'</option>';
       }).join("");
-      const demos=state.accounts.filter(a=>{
-        const type=String(a.account_type||a.type||"").toLowerCase(), id=String(a.account_id||a.id||"").toUpperCase();
-        return type.includes("demo")||type.includes("virtual")||a.is_virtual===true||id.startsWith("VRTC");
-      });
-      if(!demos.length) {
-        $("accountLabel").textContent="No demo account found"; $("balanceLabel").textContent="Real account access is locked for safety";
-        $("tradeModeTag").textContent="DEMO REQUIRED";
-        show("No demo Options account was returned. Real-account trading is disabled.",true);
-      } else {
-        $("accountLabel").textContent="Choose your DEMO account"; $("balanceLabel").textContent=demos.length+" demo account(s) available";
-        $("tradeModeTag").textContent="DEMO REQUIRED";
-      }
-    } catch(e) { show(e.message,true); }
+      if(!demos.length) throw new Error("Deriv did not return a demo Options account.");
+      $("accountLabel").textContent="Choose your DEMO account";
+      $("balanceLabel").textContent=demos.length+" demo Options account(s) available";
+      $("tradeModeTag").textContent="DEMO READY";
+      show("Demo Options account is ready. Select it, then press Use selected account.");
+    } catch(e) {
+      $("accountLabel").textContent="Demo setup required";
+      $("balanceLabel").textContent=e.message;
+      $("tradeModeTag").textContent="DEMO SETUP ERROR";
+      show(e.message,true);
+    }
   }
   function setControls(ready) {
     $("startBot").disabled=!ready; $("pauseBot").disabled=true; $("stopBot").disabled=true;
