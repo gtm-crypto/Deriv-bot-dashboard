@@ -35,7 +35,7 @@ app.get("/oauth/login", async (req,res) => {
   const url = new URL("https://auth.deriv.com/oauth2/auth");
   url.search = new URLSearchParams({
     response_type:"code", client_id:CLIENT_ID, redirect_uri:REDIRECT_URI,
-    scope:"trade", state, code_challenge:challenge, code_challenge_method:"S256"
+    scope:"trade account_manage", state, code_challenge:challenge, code_challenge_method:"S256"
   }).toString();
   res.redirect(url.toString());
 });
@@ -81,6 +81,33 @@ app.get("/api/accounts", requireAuth, async (req,res) => {
     res.json(data);
   } catch { res.status(502).json({ error:"Could not reach Deriv account service." }); }
 });
+app.post("/api/accounts/demo", requireAuth, async (req,res) => {
+  try {
+    const listResponse = await fetch(API + "/trading/v1/options/accounts", {
+      headers:{ Authorization:`Bearer ${req.session.accessToken}` }
+    });
+    const listData = await listResponse.json();
+    if (!listResponse.ok) return res.status(listResponse.status).json({ error:listData.errors?.[0]?.message || "Could not load Options accounts" });
+    const payload = listData?.data ?? listData;
+    const accounts = Array.isArray(payload) ? payload : (Array.isArray(payload?.accounts) ? payload.accounts : (payload?.account_id ? [payload] : []));
+    const existing = accounts.find(a => String(a.account_type || "").toLowerCase() === "demo");
+    if (existing) return res.json({ data: existing, existing:true });
+    const createResponse = await fetch(API + "/trading/v1/options/accounts", {
+      method:"POST",
+      headers:{ Authorization:`Bearer ${req.session.accessToken}`, "Content-Type":"application/json" },
+      body:JSON.stringify({ currency:"USD", group:"row", account_type:"demo" })
+    });
+    const created = await createResponse.json();
+    if (!createResponse.ok) return res.status(createResponse.status).json({ error:created.errors?.[0]?.message || "Could not create demo Options account. Reconnect and approve account management access." });
+    const result = created?.data ?? created;
+    const account = Array.isArray(result) ? result[0] : result;
+    if (!account?.account_id) return res.status(502).json({ error:"Deriv did not return the new demo account ID." });
+    res.status(201).json({ data:account, created:true });
+  } catch {
+    res.status(502).json({ error:"Could not create demo Options account." });
+  }
+});
+
 app.post("/api/account/otp", requireAuth, async (req,res) => {
   const accountId = String(req.body?.accountId || "");
   if (!/^[A-Za-z0-9_-]{3,80}$/.test(accountId)) return res.status(400).json({ error:"Invalid account ID" });
