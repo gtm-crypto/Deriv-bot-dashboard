@@ -54,8 +54,13 @@
     try {
       const r=await fetch("/api/accounts"), data=await r.json();
       if(!r.ok) throw new Error(data.error||"Unable to load accounts");
-      state.accounts=data.accounts||data.data?.accounts||data;
-      if(!Array.isArray(state.accounts)) state.accounts=[];
+      // Deriv's Options API may return the account list directly in data.data
+      // or nested under an accounts property. Normalize both response shapes.
+      const payload=data?.data ?? data;
+      state.accounts = Array.isArray(payload) ? payload
+        : Array.isArray(payload?.accounts) ? payload.accounts
+        : Array.isArray(data?.accounts) ? data.accounts
+        : [];
       const select=$("accountSelect");
       select.innerHTML=state.accounts.map(a=>`<option value="${a.account_id||a.id}">${a.account_id||a.id} · ${a.account_type||a.type||"Account"} · ${a.currency||""}</option>`).join("");
       if(!state.accounts.length) show("Connected, but Deriv returned no Options accounts. Check that the OAuth app has the trade scope.",true);
